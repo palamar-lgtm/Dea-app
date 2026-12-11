@@ -246,7 +246,14 @@ async function handle(req, res) {
   }
   if (p === '/logout' || p === '/api/logout') return send(res, 302, '', { Location: '/login', 'Set-Cookie': cookie('', 0) });
 
-  // Öffentliches Anfrageformular der Firmen-Webseite
+  // Öffentliches Anfrageformular – auch von der separaten Webseite (dea-reinigungen.ch) aus
+  if (p === '/anfrage') {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Max-Age', '86400');
+    if (M === 'OPTIONS') return send(res, 204, '');
+  }
   if (p === '/anfrage' && M === 'POST') {
     const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
     if (limited('anfrage:' + ip)) return fail(res, 429, 'Zu viele Anfragen – bitte später nochmals oder rufen Sie uns an.');
