@@ -142,7 +142,7 @@ function broadcast(col, id) {
 setInterval(() => { for (const c of clients) c.write(': ping\n\n'); }, 25e3).unref();
 
 // ---------------------------------------------------------------- Seiten
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf', '.pdf': 'application/pdf', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mjs': 'text/javascript; charset=utf-8', '.map': 'application/json' };
 const SHIM = '<script src="/claude-shim.js"></script>';
 // Geschützt (nur mit Anmeldung): die App, das Konto und die API.
 const isPrivate = p => p === '/app' || p.startsWith('/app/') || p === '/konto' || p.startsWith('/api/');
@@ -183,6 +183,35 @@ function serveStatic(req, res, p) {
   res.end(buf);
 }
 
+// ---------------------------------------------------------------- Webseite vom Webmaster
+// Die Dateien kommen aus dem öffentlichen Repo dea-webseite (Branch main). Fehlt eine Datei dort,
+// wird die eingebaute Webseite gezeigt. Zwischenspeicher: 60 Sekunden.
+const SITE_HOSTS = new Set((process.env.SITE_HOSTS || 'dea-reinigungen.ch,www.dea-reinigungen.ch').split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
+const APP_ORIGIN = process.env.APP_ORIGIN || 'https://dea-app.onrender.com';
+const SITE_RAW = process.env.SITE_RAW || 'https://raw.githubusercontent.com/palamar-lgtm/dea-webseite/main';
+const siteCache = new Map();
+async function serveRemoteSite(res, p) {
+  let rel;
+  try { rel = path.posix.normalize(decodeURIComponent(p)); } catch { return false; }
+  if (rel.includes('..') || rel.includes('\0')) return false;
+  if (rel.endsWith('/')) rel += 'index.html';
+  let c = siteCache.get(rel);
+  if (!c || Date.now() - c.t > 60e3) {
+    try {
+      const r = await fetch(SITE_RAW + rel.split('/').map(encodeURIComponent).join('/'), { signal: AbortSignal.timeout(5000) });
+      const buf = r.ok ? Buffer.from(await r.arrayBuffer()) : null;
+      c = { t: Date.now(), buf: buf && buf.length <= 15e6 ? buf : null };
+    } catch { c = { t: Date.now(), buf: c ? c.buf : null }; } // bei Störung: alte Kopie behalten
+    siteCache.set(rel, c);
+    if (siteCache.size > 500) siteCache.delete(siteCache.keys().next().value);
+  }
+  if (!c.buf) return false;
+  const ext = path.extname(rel).toLowerCase();
+  res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Content-Length': c.buf.length, 'Cache-Control': 'public, max-age=60', 'X-Content-Type-Options': 'nosniff' });
+  res.end(c.buf);
+  return true;
+}
+
 // ---------------------------------------------------------------- KI (optional)
 const AI_KEY = process.env.ANTHROPIC_API_KEY || '';
 const AI_MODEL = process.env.AI_MODEL || 'claude-sonnet-5-5';
@@ -214,6 +243,12 @@ async function handle(req, res) {
 
   // Gesundheitscheck für Render
   if (p === '/healthz') return send(res, 200, 'ok');
+
+  const host = String(req.headers.host || '').toLowerCase().split(':')[0];
+  const onSiteDomain = SITE_HOSTS.has(host);
+  if (onSiteDomain && (isPrivate(p) || ['/login', '/logout', '/einrichten', '/api/setup', '/api/login'].includes(p))) {
+    return send(res, 302, '', { Location: APP_ORIGIN + p + url.search });
+  }
 
   // Erstes Konto anlegen (nur solange es noch keinen Benutzer gibt)
   if (p === '/einrichten' || p === '/api/setup') {
@@ -268,9 +303,13 @@ async function handle(req, res) {
     return send(res, 200, { ok: true });
   }
 
+  // Zwei getrennte Adressen: Die Webseite (Code vom Webmaster) läuft nur auf der eigenen Domain,
+  // der geschützte Bereich (Login, Anfragen) nur auf dea-app.onrender.com. So kann Webseiten-Code nie
+  // an die Anfragen heran (das Anmelde-Cookie gilt nur für die App-Adresse).
   // Öffentliche Firmen-Webseite (alles ausser App, Konto und API)
   if (!isPrivate(p)) {
     if (M !== 'GET' && M !== 'HEAD') return fail(res, 405, 'Nicht erlaubt');
+    if (onSiteDomain && await serveRemoteSite(res, p)) return;
     return serveStatic(req, res, p);
   }
 
