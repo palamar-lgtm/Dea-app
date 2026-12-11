@@ -1,0 +1,16 @@
+{
+  "name": "dea-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DEA Reinigungen – Firmen-Apps (Offerten, Einsatz, Team) mit Login und Datenbank",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  }
+}
